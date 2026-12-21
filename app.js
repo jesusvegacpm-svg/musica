@@ -79,8 +79,11 @@ async function api(path, opts = {}) {
   });
   if (r.status === 204 || r.status === 202) return null;
   const text = await r.text();
-  const data = text ? JSON.parse(text) : null;
-  if (!r.ok) throw new Error(translate((data && data.error && data.error.message) || r.statusText));
+  // Las órdenes de reproducción pueden responder con un texto que no es JSON aunque hayan ido bien
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; }
+  catch (e) { if (r.ok && (opts.method || "GET") === "GET") throw new Error("Spotify ha enviado una respuesta inesperada. Vuelve a intentarlo."); }
+  if (!r.ok) throw new Error(translate((data && data.error && data.error.message) || r.statusText || "Error de Spotify (" + r.status + ")"));
   return data;
 }
 function translate(msg) {
