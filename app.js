@@ -10,6 +10,7 @@ const API = "https://api.spotify.com/v1";
 const $ = (id) => document.getElementById(id);
 const isDesktop = () => matchMedia("(min-width: 1000px)").matches;
 const isMobileDevice = /Android|iPhone|iPad/i.test(navigator.userAgent);
+class NeedPhone extends Error {}
 
 // ---------- Iconos ----------
 const ICON = {
@@ -20,11 +21,7 @@ const ICON = {
   shuffle: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 7h3l10 10h3M4 17h3l10-10h3M17 4l3 3-3 3M17 14l3 3-3 3"/></svg>',
   repeat: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 11V9a3 3 0 0 1 3-3h13M17 3l3 3-3 3M20 13v2a3 3 0 0 1-3 3H4M7 21l-3-3 3-3"/></svg>',
   down: '<svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
-  Smartphone: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M12 18h.01"/></svg>',
-  Computer: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M4 5h16v10H4zM2 19h20"/></svg>',
-  Speaker: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="6" y="3" width="12" height="18" rx="2"/><circle cx="12" cy="14" r="3"/><path d="M12 7h.01"/></svg>',
 };
-const devIcon = (type) => ICON[type] || (type === "Smartphone" ? ICON.Smartphone : type === "Computer" ? ICON.Computer : ICON.Speaker);
 
 // ---------- Autenticación (PKCE) ----------
 function randomString(n) {
@@ -134,6 +131,7 @@ async function draw() {
   $("count").textContent = "";
   $("back").hidden = stack.length < 2;
   view.replaceChildren(el("div", "center", "Cargando…"));
+  $("az").hidden = true;
   drawSide();
   try { await top.render(); } catch (e) { view.replaceChildren(el("div", "center", e.message)); }
   $("main").scrollTop = 0; if (!isDesktop()) window.scrollTo(0, 0);
@@ -168,19 +166,67 @@ async function home() {
   view.replaceChildren(menuEl(true));
 }
 
+// ---------- Listas por letras con índice A–Z ----------
+const LETTERS = "#ABCDEFGHIJKLMNÑOPQRSTUVWXYZ".split("");
+const sortName = (n) => (n || "").replace(/^(the|el|la|los|las)\s+/i, "").trim();
+function letterOf(name) {
+  const c = sortName(name).charAt(0).toUpperCase();
+  if (c === "Ñ") return "Ñ";
+  const base = c.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  return /[A-Z]/.test(base) ? base : "#";
+}
+const byName = (key) => (a, b) => {
+  const la = LETTERS.indexOf(letterOf(key(a))), lb = LETTERS.indexOf(letterOf(key(b)));
+  return la - lb || sortName(key(a)).localeCompare(sortName(key(b)), "es", { sensitivity: "base" });
+};
+// Pinta una lista agrupada por letras y la barra alfabética para saltar entre ellas
+function lettered(items, key, makeRow, cls) {
+  const box = el("div", "rows lettered " + (cls || ""));
+  const present = new Set();
+  let current = null;
+  for (const it of [...items].sort(byName(key))) {
+    const L = letterOf(key(it));
+    if (L !== current) {
+      current = L; present.add(L);
+      const h = el("div", "letter", L); h.id = "L-" + L; box.append(h);
+    }
+    box.append(makeRow(it));
+  }
+  showIndex(present);
+  return box;
+}
+function showIndex(present) {
+  const bar = $("az");
+  bar.replaceChildren();
+  for (const L of LETTERS) {
+    const s = el("span", present.has(L) ? "" : "off", L); s.dataset.l = L; bar.append(s);
+  }
+  bar.hidden = false;
+  const jump = (y) => {
+    const target = document.elementFromPoint(bar.getBoundingClientRect().left + bar.offsetWidth / 2, y);
+    if (!target || !target.dataset || !target.dataset.l) return;
+    // Si no hay nada con esa letra, salta a la siguiente que exista
+    for (const L of LETTERS.slice(LETTERS.indexOf(target.dataset.l))) {
+      const h = document.getElementById("L-" + L);
+      if (h) { h.scrollIntoView({ block: "start" }); if (navigator.vibrate) navigator.vibrate(5); return; }
+    }
+  };
+  bar.onpointerdown = (e) => { bar.setPointerCapture(e.pointerId); bar.classList.add("active"); jump(e.clientY); };
+  bar.onpointermove = (e) => { if (bar.hasPointerCapture(e.pointerId)) jump(e.clientY); };
+  bar.onpointerup = bar.onpointercancel = () => bar.classList.remove("active");
+}
+
 // ---------- Biblioteca ----------
 let albumCache = null;
 async function savedAlbums() {
-  if (!albumCache) albumCache = (await all("/me/albums?limit=50")).map((i) => i.album)
-    .sort((a, b) => a.name.localeCompare(b.name, "es"));
+  if (!albumCache) albumCache = (await all("/me/albums?limit=50")).map((i) => i.album).sort(byName((a) => a.name));
   return albumCache;
 }
 async function albums() {
   const list = await savedAlbums();
   $("count").textContent = list.length;
-  const box = el("div", "rows grid");
-  for (const al of list) box.append(row({ title: al.name, sub: names(al.artists), image: img(al.images), onClick: () => go(al.name, () => albumView(al)) }));
-  view.replaceChildren(box);
+  view.replaceChildren(lettered(list, (al) => al.name,
+    (al) => row({ title: al.name, sub: names(al.artists), image: img(al.images), onClick: () => go(al.name, () => albumView(al)) }), "grid"));
 }
 async function artists() {
   const map = new Map();
@@ -188,14 +234,12 @@ async function artists() {
     if (!map.has(ar.id)) map.set(ar.id, { ...ar, albums: [] });
     map.get(ar.id).albums.push(al);
   }
-  const arr = [...map.values()].sort((a, b) => a.name.localeCompare(b.name, "es"));
+  const arr = [...map.values()];
   $("count").textContent = arr.length;
-  const box = el("div", "rows");
-  for (const ar of arr) box.append(row({
+  view.replaceChildren(lettered(arr, (ar) => ar.name, (ar) => row({
     title: ar.name, sub: ar.albums.length + (ar.albums.length === 1 ? " álbum" : " álbumes"), image: img(ar.albums[0].images),
     onClick: () => openArtist(ar),
-  }));
-  view.replaceChildren(box);
+  })));
 }
 function openArtist(ar) { go(ar.name, () => artistView(ar)); }
 // Página de artista: primero lo que tienes guardado, luego el resto de su catálogo
@@ -268,19 +312,16 @@ async function albumView(al) {
 async function likedTracks() {
   const items = await all("/me/tracks?limit=50");
   $("count").textContent = items.length;
-  const box = el("div", "rows");
-  items.forEach((i) => box.append(row({
+  view.replaceChildren(lettered(items, (i) => i.track.name, (i) => row({
     title: i.track.name, sub: names(i.track.artists), image: img(i.track.album.images),
     onClick: () => play({ context_uri: `spotify:user:${me.id}:collection`, offset: { uri: i.track.uri } }),
   })));
-  view.replaceChildren(box);
 }
 async function playlists() {
   const pls = (await all("/me/playlists?limit=50")).filter(Boolean);
   $("count").textContent = pls.length;
-  const box = el("div", "rows");
-  for (const p of pls) box.append(row({ title: p.name, sub: p.owner && p.owner.display_name, image: img(p.images), onClick: () => go(p.name, () => playlistView(p)) }));
-  view.replaceChildren(box);
+  view.replaceChildren(lettered(pls, (p) => p.name,
+    (p) => row({ title: p.name, sub: p.owner && p.owner.display_name, image: img(p.images), onClick: () => go(p.name, () => playlistView(p)) })));
 }
 async function playlistView(p) {
   const items = (await all(`/playlists/${p.id}/items?limit=50`)).map((i) => i.item || i.track).filter((t) => t && t.type === "track");
@@ -300,28 +341,29 @@ async function playlistView(p) {
 
 // ---------- Reproducción ----------
 let me = null, sdkDeviceId = null, player = null, nowUri = null, lastArt = "";
-const isAndroid = /Android/i.test(navigator.userAgent);
-class NeedPhone extends Error {}
+// La música suena solo en este dispositivo:
+// en el ordenador, en el propio navegador; en Android, en la app de Spotify de este móvil.
 async function targetDevice() {
+  if (!isMobileDevice) {
+    if (sdkDeviceId) return sdkDeviceId;
+    throw new Error("El reproductor se está preparando. Espera unos segundos y vuelve a intentarlo.");
+  }
   const { devices } = await api("/me/player/devices");
-  const active = devices.find((d) => d.is_active);
-  if (active) return active.id;
-  if (sdkDeviceId) return sdkDeviceId;
   const phone = devices.find((d) => d.type === "Smartphone");
   if (phone) return phone.id;
-  // En Android, la app de Spotify solo aparece como dispositivo si está abierta: la despertamos
-  if (isAndroid) throw new NeedPhone();
-  if (devices[0]) return devices[0].id;
-  throw new Error("No hay ningún dispositivo. Abre la app de Spotify y vuelve a intentarlo.");
+  throw new NeedPhone();
 }
-async function play(body, shuffle) {
-  const start = async (id) => {
+async function onThisDevice(fn) {
+  if (player && player.activateElement) player.activateElement();
+  try { await fn(await targetDevice()); }
+  catch (e) { if (e instanceof NeedPhone) wakePhone(fn); else status(e.message); }
+}
+function play(body, shuffle) {
+  return onThisDevice(async (id) => {
     if (shuffle !== undefined) await api(`/me/player/shuffle?state=${shuffle}&device_id=${id}`, { method: "PUT" }).catch(() => {});
     await api("/me/player/play?device_id=" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(body) });
     setTimeout(refresh, 700);
-  };
-  try { await start(await targetDevice()); }
-  catch (e) { if (e instanceof NeedPhone) wakePhone(start); else status(e.message); }
+  });
 }
 
 // Abre la app de Spotify en este móvil para que se registre como dispositivo.
@@ -350,7 +392,10 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && pe
 async function shuffleAll() { await play({ context_uri: `spotify:user:${me.id}:collection` }, true); openNowPlaying(); }
 async function control(action) {
   try {
-    if (action === "toggle") await api("/me/player/" + (state && state.is_playing ? "pause" : "play"), { method: "PUT" });
+    if (action === "toggle") {
+      if (state && state.is_playing) await api("/me/player/pause", { method: "PUT" });
+      else return onThisDevice(async (id) => { await api("/me/player/play?device_id=" + encodeURIComponent(id), { method: "PUT" }); setTimeout(refresh, 600); });
+    }
     else if (action === "shuffle") await api(`/me/player/shuffle?state=${!(state && state.shuffle_state)}`, { method: "PUT" });
     else if (action === "repeat") {
       const next = { off: "context", context: "track", track: "off" }[(state && state.repeat_state) || "off"];
@@ -440,11 +485,7 @@ function drawNowPlaying(box, full) {
     mk("", ICON.next, "Siguiente", "next"),
     mk("small" + (state.repeat_state !== "off" ? " on" : ""), ICON.repeat, "Repetir", "repeat"),
   );
-  const dev = el("button", "np-dev");
-  dev.innerHTML = devIcon(state.device && state.device.type).replace(/20/g, "18");
-  dev.append(document.createTextNode((full ? "" : "Escuchando en: ") + ((state.device && state.device.name) || "Elegir dispositivo")));
-  dev.addEventListener("click", openDevices);
-  frag.push(top, art, title, artist, bar, times, ctrl, dev);
+  frag.push(top, art, title, artist, bar, times, ctrl);
   box.replaceChildren(...frag);
   const tick = () => {
     const p = progress();
@@ -457,52 +498,14 @@ setInterval(() => { for (const id of ["panel", "np"]) { const b = $(id); if (b._
 
 function openNowPlaying() { if (isDesktop()) return; $("np").hidden = false; history.pushState({ np: 1 }, ""); renderNowPlaying(); }
 function closeNowPlaying() { if (!$("np").hidden) { $("np").hidden = true; if (history.state && history.state.np) history.back(); } }
-addEventListener("popstate", () => { $("np").hidden = true; closeDevices(); });
+addEventListener("popstate", () => { $("np").hidden = true; });
 $("mini").addEventListener("click", (e) => { if (e.target.closest("#mini-toggle")) { control("toggle"); return; } openNowPlaying(); });
-
-// ---------- Selector de dispositivo (Spotify Connect) ----------
-async function openDevices() {
-  const sheet = $("sheet");
-  sheet.replaceChildren(el("div", "grab"), el("h3", "", "Escuchar en"), el("div", "center", "Buscando dispositivos…"));
-  sheet.hidden = false; $("sheet-bg").hidden = false;
-  try {
-    const { devices } = await api("/me/player/devices");
-    sheet.querySelector(".center").remove();
-    const transfer = async (id, label) => {
-      await api("/me/player", { method: "PUT", body: JSON.stringify({ device_ids: [id], play: true }) });
-      status("Ahora suena en " + label); setTimeout(refresh, 1200);
-    };
-    if (isAndroid && !devices.some((d) => d.type === "Smartphone")) {
-      const b = el("button", "dev");
-      const ic = el("span", "ic"); ic.innerHTML = ICON.Smartphone;
-      const t = el("span", "t"); t.append(el("span", "a", "Este móvil"), el("span", "b", "Toca para abrir Spotify y conectarlo"));
-      b.append(ic, t);
-      b.addEventListener("click", () => { closeDevices(); wakePhone((id) => transfer(id, "este móvil")); });
-      sheet.append(b);
-    } else if (!devices.length) sheet.append(el("div", "center", "No hay dispositivos. Abre Spotify en el móvil, el ordenador o un altavoz."));
-    for (const d of devices) {
-      const b = el("button", "dev" + (d.is_active ? " on" : ""));
-      const ic = el("span", "ic"); ic.innerHTML = devIcon(d.type);
-      const t = el("span", "t"); t.append(el("span", "a", d.id === sdkDeviceId ? "Este navegador" : isAndroid && d.type === "Smartphone" ? "Este móvil (" + d.name + ")" : d.name), el("span", "b", tipo(d.type) + (d.is_active ? " · sonando aquí" : "")));
-      b.append(ic, t);
-      b.addEventListener("click", async () => {
-        closeDevices();
-        try { await api("/me/player", { method: "PUT", body: JSON.stringify({ device_ids: [d.id], play: true }) }); status("Ahora suena en " + (d.id === sdkDeviceId ? "este navegador" : d.name)); setTimeout(refresh, 1200); }
-        catch (e) { status(e.message); }
-      });
-      sheet.append(b);
-    }
-  } catch (e) { closeDevices(); status(e.message); }
-}
-const tipo = (t) => ({ Smartphone: "Móvil", Computer: "Ordenador", Speaker: "Altavoz", TV: "Televisión", Tablet: "Tableta", CastAudio: "Chromecast", CastVideo: "Chromecast" }[t] || t);
-function closeDevices() { $("sheet").hidden = true; $("sheet-bg").hidden = true; }
-$("sheet-bg").addEventListener("click", closeDevices);
 
 // ---------- Reproductor en el navegador (solo escritorio) ----------
 function loadSdk() {
   if (isMobileDevice) return;
   window.onSpotifyWebPlaybackSDKReady = () => {
-    player = new Spotify.Player({ name: "Música (navegador)", getOAuthToken: (cb) => getToken().then(cb), volume: 0.8 });
+    player = new Spotify.Player({ name: "Música", getOAuthToken: (cb) => getToken().then(cb), volume: 0.8 });
     player.addListener("ready", ({ device_id }) => { sdkDeviceId = device_id; });
     player.addListener("not_ready", () => { sdkDeviceId = null; });
     player.addListener("player_state_changed", () => setTimeout(refresh, 300));
