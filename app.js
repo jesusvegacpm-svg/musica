@@ -258,23 +258,53 @@ async function playlistView(p) {
 
 // ---------- Reproducción ----------
 let me = null, sdkDeviceId = null, player = null, nowUri = null, lastArt = "";
+const isAndroid = /Android/i.test(navigator.userAgent);
+class NeedPhone extends Error {}
 async function targetDevice() {
   const { devices } = await api("/me/player/devices");
   const active = devices.find((d) => d.is_active);
   if (active) return active.id;
   if (sdkDeviceId) return sdkDeviceId;
-  const phone = devices.find((d) => d.type === "Smartphone") || devices[0];
-  if (!phone) throw new Error("No hay ningún dispositivo. Abre la app de Spotify en el móvil y vuelve a intentarlo.");
-  return phone.id;
+  const phone = devices.find((d) => d.type === "Smartphone");
+  if (phone) return phone.id;
+  // En Android, la app de Spotify solo aparece como dispositivo si está abierta: la despertamos
+  if (isAndroid) throw new NeedPhone();
+  if (devices[0]) return devices[0].id;
+  throw new Error("No hay ningún dispositivo. Abre la app de Spotify y vuelve a intentarlo.");
 }
 async function play(body, shuffle) {
-  try {
-    const id = await targetDevice();
+  const start = async (id) => {
     if (shuffle !== undefined) await api(`/me/player/shuffle?state=${shuffle}&device_id=${id}`, { method: "PUT" }).catch(() => {});
     await api("/me/player/play?device_id=" + encodeURIComponent(id), { method: "PUT", body: JSON.stringify(body) });
     setTimeout(refresh, 700);
-  } catch (e) { status(e.message); }
+  };
+  try { await start(await targetDevice()); }
+  catch (e) { if (e instanceof NeedPhone) wakePhone(start); else status(e.message); }
 }
+
+// Abre la app de Spotify en este móvil para que se registre como dispositivo.
+// Al volver a esta app, esperamos a que aparezca y seguimos con lo que se pidió.
+let pending = null;
+function wakePhone(after) {
+  pending = { after, until: Date.now() + 120000 };
+  status("Abriendo Spotify… vuelve aquí cuando se abra.");
+  location.href = "intent://open/#Intent;scheme=spotify;package=com.spotify.music;end";
+}
+async function resumePending() {
+  if (!pending || Date.now() > pending.until) { pending = null; return; }
+  const p = pending; pending = null;
+  status("Conectando con Spotify en este móvil…");
+  for (let i = 0; i < 12; i++) {
+    try {
+      const { devices } = await api("/me/player/devices");
+      const phone = devices.find((d) => d.type === "Smartphone");
+      if (phone) { await p.after(phone.id); status("Sonando en este móvil"); return; }
+    } catch (e) { /* reintenta */ }
+    await new Promise((r) => setTimeout(r, 1000));
+  }
+  status("No encuentro Spotify en el móvil. Ábrelo, espera unos segundos y vuelve a intentarlo.");
+}
+document.addEventListener("visibilitychange", () => { if (!document.hidden && pending) resumePending(); });
 async function shuffleAll() { await play({ context_uri: `spotify:user:${me.id}:collection` }, true); openNowPlaying(); }
 async function control(action) {
   try {
@@ -395,11 +425,22 @@ async function openDevices() {
   try {
     const { devices } = await api("/me/player/devices");
     sheet.querySelector(".center").remove();
-    if (!devices.length) sheet.append(el("div", "center", "No hay dispositivos. Abre Spotify en el móvil, el ordenador o un altavoz."));
+    const transfer = async (id, label) => {
+      await api("/me/player", { method: "PUT", body: JSON.stringify({ device_ids: [id], play: true }) });
+      status("Ahora suena en " + label); setTimeout(refresh, 1200);
+    };
+    if (isAndroid && !devices.some((d) => d.type === "Smartphone")) {
+      const b = el("button", "dev");
+      const ic = el("span", "ic"); ic.innerHTML = ICON.Smartphone;
+      const t = el("span", "t"); t.append(el("span", "a", "Este móvil"), el("span", "b", "Toca para abrir Spotify y conectarlo"));
+      b.append(ic, t);
+      b.addEventListener("click", () => { closeDevices(); wakePhone((id) => transfer(id, "este móvil")); });
+      sheet.append(b);
+    } else if (!devices.length) sheet.append(el("div", "center", "No hay dispositivos. Abre Spotify en el móvil, el ordenador o un altavoz."));
     for (const d of devices) {
       const b = el("button", "dev" + (d.is_active ? " on" : ""));
       const ic = el("span", "ic"); ic.innerHTML = devIcon(d.type);
-      const t = el("span", "t"); t.append(el("span", "a", d.id === sdkDeviceId ? "Este navegador" : d.name), el("span", "b", tipo(d.type) + (d.is_active ? " · sonando aquí" : "")));
+      const t = el("span", "t"); t.append(el("span", "a", d.id === sdkDeviceId ? "Este navegador" : isAndroid && d.type === "Smartphone" ? "Este móvil (" + d.name + ")" : d.name), el("span", "b", tipo(d.type) + (d.is_active ? " · sonando aquí" : "")));
       b.append(ic, t);
       b.addEventListener("click", async () => {
         closeDevices();
