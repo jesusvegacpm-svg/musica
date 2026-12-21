@@ -193,20 +193,62 @@ async function artists() {
   const box = el("div", "rows");
   for (const ar of arr) box.append(row({
     title: ar.name, sub: ar.albums.length + (ar.albums.length === 1 ? " álbum" : " álbumes"), image: img(ar.albums[0].images),
-    onClick: () => go(ar.name, async () => {
-      const g = el("div", "rows grid");
-      for (const al of ar.albums) g.append(row({ title: al.name, sub: (al.release_date || "").slice(0, 4), image: img(al.images), onClick: () => go(al.name, () => albumView(al)) }));
-      view.replaceChildren(g);
-    }),
+    onClick: () => openArtist(ar),
   }));
   view.replaceChildren(box);
+}
+function openArtist(ar) { go(ar.name, () => artistView(ar)); }
+// Página de artista: primero lo que tienes guardado, luego el resto de su catálogo
+async function artistView(ar) {
+  const mine = (await savedAlbums()).filter((al) => al.artists.some((a) => a.id === ar.id))
+    .sort((a, b) => (b.release_date || "").localeCompare(a.release_date || ""));
+  const albumRow = (al) => row({ title: al.name, sub: [(al.release_date || "").slice(0, 4), tipoAlbum(al)].filter(Boolean).join(" · "), image: img(al.images), onClick: () => go(al.name, () => albumView(al)) });
+  const section = (title, list) => {
+    const wrap = el("div");
+    wrap.append(el("h2", "section-title", title));
+    const g = el("div", "rows grid"); list.forEach((al) => g.append(albumRow(al))); wrap.append(g);
+    return wrap;
+  };
+  const parts = [];
+  if (mine.length) parts.push(section("En tu biblioteca", mine));
+  const loading = el("div", "center", "Cargando discografía…");
+  view.replaceChildren(...parts, loading);
+  let catalog = [];
+  try { catalog = await all(`/artists/${ar.id}/albums?include_groups=album,single`); }
+  catch (e) { loading.textContent = "No se pudo cargar la discografía: " + e.message; return; }
+  const seen = new Set(mine.map((al) => al.id));
+  const seenNames = new Set(mine.map((al) => al.name.toLowerCase()));
+  const rest = [];
+  for (const al of catalog) {
+    const key = al.name.toLowerCase() + "|" + al.album_type;
+    if (seen.has(al.id) || seenNames.has(al.name.toLowerCase()) || seen.has(key)) continue;
+    seen.add(al.id); seen.add(key); rest.push(al);
+  }
+  rest.sort((a, b) => (b.release_date || "").localeCompare(a.release_date || ""));
+  const albumsOnly = rest.filter((al) => al.album_type === "album");
+  const singles = rest.filter((al) => al.album_type !== "album");
+  loading.remove();
+  if (albumsOnly.length) view.append(section("Álbumes", albumsOnly));
+  if (singles.length) view.append(section("Sencillos y EP", singles));
+  if (!mine.length && !rest.length) view.append(el("div", "center", "No hay publicaciones."));
+}
+const tipoAlbum = (al) => ({ single: "Sencillo", compilation: "Recopilatorio" }[al.album_type] || "");
+function artistLinks(artists, cls = "by") {
+  const box = el("div", cls);
+  (artists || []).forEach((a, i) => {
+    if (i) box.append(document.createTextNode(", "));
+    const b = el("button", "link", a.name);
+    b.addEventListener("click", (e) => { e.stopPropagation(); closeNowPlaying(); openArtist(a); });
+    box.append(b);
+  });
+  return box;
 }
 async function albumView(al) {
   const tracks = al.tracks && al.tracks.items && al.tracks.total === al.tracks.items.length ? al.tracks.items : await all(`/albums/${al.id}/tracks?limit=50`);
   const total = tracks.reduce((s, t) => s + t.duration_ms, 0);
   const head = el("div", "album-head");
   const cover = el("img"); cover.src = img(al.images, true); cover.alt = ""; head.append(cover);
-  const info = el("div"); info.append(el("h2", "", al.name), el("div", "by", names(al.artists)),
+  const info = el("div"); info.append(el("h2", "", al.name), artistLinks(al.artists),
     el("div", "meta", `${(al.release_date || "").slice(0, 4)} · ${tracks.length} canciones · ${Math.round(total / 60000)} min`));
   head.append(info);
   const actions = el("div", "actions");
@@ -381,7 +423,8 @@ function drawNowPlaying(box, full) {
   top.append(close, el("span", "np-ctx", t.album.name), el("span", "icon-btn"));
   const art = el("img", "np-art"); art.src = img(t.album.images, true); art.alt = "";
   const title = el("h2", "np-title", t.name);
-  const artist = el("div", "np-artist", names(t.artists) + (full ? "" : " · " + t.album.name));
+  const artist = artistLinks(t.artists, "np-artist");
+  if (!full) artist.append(document.createTextNode(" · " + t.album.name));
   const bar = el("div", "np-bar"); const trk = el("div", "np-track"); const fill = el("div", "np-fill"); trk.append(fill); bar.append(trk);
   bar.addEventListener("click", (e) => {
     const r = trk.getBoundingClientRect(); const ms = Math.round(((e.clientX - r.left) / r.width) * t.duration_ms);

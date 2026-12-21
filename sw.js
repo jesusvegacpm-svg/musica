@@ -1,5 +1,5 @@
 // Guarda la interfaz para que la app abra rápido; los datos de Spotify siempre se piden en directo.
-const CACHE = "musica-v3";
+const CACHE = "musica-v4";
 const SHELL = ["./", "index.html", "style.css", "app.js", "config.js", "manifest.webmanifest", "icon.svg"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
