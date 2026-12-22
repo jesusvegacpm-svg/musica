@@ -1,5 +1,5 @@
 // Guarda la app y el catálogo de obras para que abra rápido; los datos de Spotify siempre se piden en directo.
-const CACHE = "clasica-v1";
+const CACHE = "clasica-v2";
 const SHELL = ["./", "clasica.css", "nombres.js", "motor.js", "spotify.js", "app.js", "obras.json", "manifest.webmanifest", "icon.svg", "../style.css", "../config.js"];
 self.addEventListener("install", (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", (e) => {
