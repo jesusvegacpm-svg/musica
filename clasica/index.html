@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#FFFFFF">
+<title>Clásica</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800&display=swap">
+<link rel="stylesheet" href="../style.css">
+<link rel="stylesheet" href="clasica.css">
+</head>
+<body>
+<div id="app">
+  <nav id="side" aria-label="Menú principal">
+    <div class="brand">Clásica</div>
+    <div id="side-menu"></div>
+  </nav>
+  <section id="main">
+    <header id="bar">
+      <button id="back" class="icon-btn" hidden aria-label="Atrás"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button>
+      <h1 id="title">Clásica</h1>
+      <span id="count"></span>
+    </header>
+    <div id="view"></div>
+  </section>
+  <aside id="panel" aria-label="Reproduciendo"></aside>
+</div>
+<button id="mini" hidden aria-label="Abrir reproducción">
+  <img id="mini-art" alt="">
+  <span class="mini-text"><span id="mini-track"></span><span id="mini-artist"></span></span>
+  <span id="mini-toggle" class="mini-btn" role="button" aria-label="Reproducir o pausar"></span>
+</button>
+<div id="np" hidden></div>
+<div id="status" role="status"></div>
+<script src="../config.js"></script>
+<script src="nombres.js"></script>
+<script src="motor.js"></script>
+<script src="spotify.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

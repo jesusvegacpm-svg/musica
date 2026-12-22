@@ -58,6 +58,10 @@ async function handleRedirect() {
   if (!p.get("code")) return;
   await tokenRequest({ grant_type: "authorization_code", code: p.get("code"), redirect_uri: REDIRECT_URI, code_verifier: localStorage.getItem("pkce_verifier") });
   history.replaceState(null, "", REDIRECT_URI);
+  // Si el inicio de sesión empezó en Clásica, vuelve allí
+  const back = localStorage.getItem("after_login");
+  localStorage.removeItem("after_login");
+  if (back && back.startsWith(location.pathname)) { location.replace(back); await new Promise(() => {}); }
 }
 let refreshing = null;
 async function getToken() {
