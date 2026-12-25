@@ -126,7 +126,7 @@
         const o = { id: obras.length, c, titulo, sub, genero, fama: famaObra, titulo_es: enEspanol(titulo, fam && fam[2]).replace(/(op\.|n\.º|[A-Z]\.|BWV|RV|HWV|WoO) (?=\d)/g, "$1\u00a0"),
           alias: [...otros.split(","), ...(fam ? fam[3].split(";") : []), fam ? fam[2] : ""].map((s) => s.trim()).filter((s) => s.length > 2) };
         const a = analizar(titulo);
-        o.largo = a.palabras.length;
+        o.largo = a.palabras.length; o.serie = !a.sub.length && !a.nums.length && /^\d+ |^[^,]*[a-z]s\b/.test(titulo);
         for (const f of fichas(a)) anota(f, o.id, 1);
         for (const f of fichas(analizar(sub))) anota(f, o.id, 0.4);
         for (const al of o.alias) { const x = analizar(al); for (const f of fichas(x)) anota(f, o.id, 0.95); x.palabras.forEach((w) => w.length > 4 && difuso.add(w)); }
@@ -205,7 +205,12 @@
       agrega(w, op, w);
     }
     for (const c of a.cats) agrega(c.join(":"), [[c.join(":"), 1.2]]);
-    for (const s of a.sub) agrega("sub:" + s, [["sub:" + s, 1]]);
+    for (const s of a.sub) {
+      agrega("sub:" + s, [["sub:" + s, 1]]);
+      // «op. 9 n.º 2» también vale para una obra que es la serie entera («Nocturnos, op. 9»)
+      const m = terminos[terminos.length - 1].m;
+      for (const [id] of cat.indice.get("op:" + s.split(".")[0]) || []) if (cat.obras[id].serie) m.set(id, Math.max(m.get(id) || 0, 6));
+    }
     for (const n of new Set(a.nums)) agrega("n:" + n, [["n:" + n, 1], ["#:" + n, 0.6]]);
     for (const n of new Set(a.sueltos)) agrega("#:" + n, [["n:" + n, 1], ["#:" + n, 0.8], ...["op", "k", "bwv", "d", "rv", "s", "hwv", "woo"].map((s) => [s + ":" + n, 0.7])]);
     if (a.tono) agrega("tono", [["tono:" + a.tono, 1]]);
@@ -303,7 +308,7 @@
     if (si.length) return si;
     // Hay discos dedicados a una sola obra cuyas pistas solo dicen «I. Allegro»
     const sinObra = (t) => { const a = analizar(t.name); return !a.cats.length && !a.palabras.some((w) => GENEROS.has(w)); };
-    return corresponde(o, nombreAlbum) && !/ (&|and|y|und|et) |[/+]/.test(nombreAlbum) ? pistas.filter((t) => sinObra(t) && deAutor(t)) : [];
+    return corresponde(o, nombreAlbum) && analizar(nombreAlbum).nums.length < 2 && !/ (&|and|y|und|et) |[/+]/.test(nombreAlbum) ? pistas.filter((t) => sinObra(t) && deAutor(t)) : [];
   }
   // Textos que se envían a Spotify para encontrar grabaciones de una obra
   function consultas(o, interprete) {
@@ -315,6 +320,30 @@
     const alias = o.alias.find((x) => x !== o.titulo_es && !/lacrimosa|adagietto|^RV/i.test(x) && plano(x) !== plano(base));
     return [...new Set([`${ap} ${base} ${numCat}`, `${ap} ${base}`, numCat && `${ap} ${numCat}`, alias && `${ap} ${alias}`].filter(Boolean)
       .map((q) => (q.replace(/\s+/g, " ").trim() + extra)))];
+  }
+
+  // Las integrales («Complete Piano Sonatas») no nombran la obra en el título, así que se buscan aparte
+  const PLURAL = { symphony: "Symphonies", waltz: "Waltzes", mass: "Masses", fantasia: "Fantasias" };
+  function coleccion(o) {
+    if (o.coleccion !== undefined) return o.coleccion;
+    const f = firma(o), g = f.frases[0].filter((w) => GENEROS.has(w)), ins = f.frases[0].filter((w) => INSTRUMENTOS.has(w));
+    if (!f.generica || g.length !== 1) return (o.coleccion = null);
+    const mayus = (w) => w[0].toUpperCase() + w.slice(1);
+    return (o.coleccion = { palabras: [...ins, ...g], nombre: [...ins.map(mayus), PLURAL[g[0]] || mayus(g[0]) + "s"].join(" ") });
+  }
+  function consultasColeccion(o, interprete) {
+    const c = coleccion(o); if (!c) return [];
+    const ap = o.c.apellido.replace(/ Jr$/, ""), extra = interprete ? " " + interprete : "";
+    return [`${ap} Complete ${c.nombre}${extra}`, `${ap} ${c.nombre}${extra}`];
+  }
+  // ¿Podría este álbum contener la obra? Hay que mirar luego sus pistas para saberlo
+  function puedeContener(o, titulo) {
+    const c = coleccion(o); if (!c) return false;
+    const t = analizar(titulo), f = firma(o);
+    if (!c.palabras.every((w) => t.palabras.includes(w))) return false;
+    if (t.nums.length && f.nums.length && !f.nums.some((n) => t.nums.includes(n))) return false;
+    const suyos = f.a.cats.map((x) => x.join(":")), sistemas = f.a.cats.map((x) => x[0]), comunes = t.cats.filter((x) => sistemas.includes(x[0]));
+    return !comunes.length || /\d ?[-–] ?\w/.test(titulo) || comunes.some((x) => suyos.includes(x.join(":")));
   }
 
   // ---------- Intérpretes ----------
@@ -336,6 +365,6 @@
     return m ? { obra: m[1], movimiento: m[2] } : { obra: "", movimiento: nombre };
   }
 
-  const motor = { analizar, fichas, crear, buscar, esenciales, corresponde, esDelCompositor, pistasDeObra, consultas, interpretes, conocidos, partirTitulo, plano, enEspanol };
+  const motor = { analizar, fichas, crear, buscar, esenciales, corresponde, esDelCompositor, pistasDeObra, consultas, consultasColeccion, puedeContener, interpretes, conocidos, partirTitulo, plano, enEspanol };
   if (typeof module !== "undefined") module.exports = motor; else root.MOTOR = motor;
 })(this);

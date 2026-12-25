@@ -49,5 +49,16 @@ const c=[ // obra, título, artistas, álbum, esperado
 ['rachmaninov 2 concierto piano','Piano Concerto No. 2 in C Minor, Op. 18: I. Moderato','Sergei Rachmaninov|Sviatoslav Richter','x',1],
 ];
 let mal=0;for(const [q,t,ar,al,e] of c){const o=W(q),a=ar.split('|');const r=M.corresponde(o,t)&&M.esDelCompositor(o.c,a,[t,al]);if(!!r!==!!e){mal++;console.log('MAL',q,'→',o.titulo,'|',t,r)}}
-console.log(`${c.length - mal} de ${c.length} correctas`);
+// Álbumes que pueden llevar la obra dentro, aunque no la nombren
+const albumes = [
+  ["beethoven op 2 n1", "Beethoven: The Complete Piano Sonatas", 1], ["beethoven op 2 n1", "Beethoven: Piano Sonatas, Vol. 4", 1],
+  ["beethoven op 2 n1", "Glenn Gould plays Beethoven: Piano Sonatas Nos. 1-3; 5-10; 12-14", 1], ["beethoven op 2 n1", "Beethoven: Piano Sonatas Nos. 17, 21, and 26", 0],
+  ["beethoven op 2 n1", "Beethoven: Complete Cello Sonatas", 0], ["beethoven op 2 n1", "A Beethoven Odyssey - Complete Piano Sonatas - III. Early Sonatas (Op. 2 - Prelude Op. 39/1)", 1],
+  ["beethoven op 2 n1", "Beethoven: Piano Sonatas, Op. 10", 0], ["mahler 5", "Mahler: Complete Symphonies", 1], ["goldberg", "Bach: Complete Variations", 0],
+];
+for (const [q, t, e] of albumes) if (M.puedeContener(W(q), t) !== !!e) { mal++; console.log("MAL álbum", q, t); }
+// Primera obra que debe salir en la búsqueda
+for (const [q, t] of [["beethoven op.2 n1", "Piano Sonata no. 1 in F minor"], ["chopin op 9 n2", "Nocturnes, op. 9"], ["op 27 no 2", "Piano Sonata no. 14"], ["schubert op 90 n3", "4 Impromptus"], ["haydn op 76 n3", "String Quartet in C major, Hob.III:77"]])
+  if (!W(q).titulo.startsWith(t)) { mal++; console.log("MAL búsqueda", q, "→", W(q).titulo); }
+console.log(`${mal} fallos en ${c.length + albumes.length + 5} casos`);
 process.exitCode = mal ? 1 : 0;

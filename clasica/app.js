@@ -240,24 +240,45 @@ function guardados() {
 // ---------- Obra: todas sus grabaciones ----------
 const cacheGrabaciones = new Map(); // obra → grabaciones ya encontradas
 class Grabaciones {
-  constructor(o) { this.o = o; this.lista = new Map(); this.hechas = new Set(); this.sinDetalles = false; }
-  // Lanza las consultas a Spotify y se queda solo con lo que de verdad es esta obra
-  async buscar(interprete, pagina) {
+  constructor(o) { this.o = o; this.lista = new Map(); this.hechas = new Set(); this.descartados = new Set(); this.sinDetalles = false; }
+  // Lanza las consultas a Spotify y se queda solo con lo que de verdad es esta obra.
+  // Va avisando según encuentra; devuelve false si Spotify cortó alguna petición.
+  async buscar(interprete, pagina, avisar = () => {}) {
     const errores = [];
-    await Promise.all(MOTOR.consultas(this.o, interprete).map(async (q, i) => {
-      const clave = q + "|" + pagina; if (this.hechas.has(clave)) return; this.hechas.add(clave);
-      try {
-        const d = await pedir("/search?" + new URLSearchParams({ q, type: "track,album", limit: 10, offset: pagina * 10 }));
-        (d.tracks ? d.tracks.items : []).forEach((t, n) => {
-          if (t && t.album && MOTOR.corresponde(this.o, t.name) && MOTOR.esDelCompositor(this.o.c, (t.artists || []).map((a) => a.name), [t.name, t.album.name])) this.agregar(t.album, t, n + i * 2 + pagina * 10);
-        });
-        (d.albums ? d.albums.items : []).forEach((al, n) => {
-          if (al && MOTOR.corresponde(this.o, al.name) && MOTOR.esDelCompositor(this.o.c, (al.artists || []).map((a) => a.name), [al.name])) this.agregar(al, null, n + i * 2 + pagina * 10);
-        });
-      } catch (e) { this.hechas.delete(clave); errores.push(e); }
-    }));
-    if (errores.length && !this.lista.size) throw errores[0];
-    await this.detallar();
+    const lanza = (consultas, tipo, recoger) => Promise.all(consultas.flatMap((q, i) => [0, 1].map(async (mitad) => {
+      const salto = pagina * 2 + mitad, clave = tipo + q + "|" + salto; if (this.hechas.has(clave)) return; this.hechas.add(clave);
+      try { recoger(await pedir("/search?" + new URLSearchParams({ q, type: tipo, limit: 10, offset: salto * 10 })), i * 2 + salto * 10); }
+      catch (e) { this.hechas.delete(clave); errores.push(e); }
+    })));
+    const deAutor = (artistas, textos) => MOTOR.esDelCompositor(this.o.c, (artistas || []).map((a) => a.name), textos);
+    await lanza(MOTOR.consultas(this.o, interprete), "track,album", (d, orden) => {
+      (d.tracks ? d.tracks.items : []).forEach((t, n) => {
+        if (t && t.album && MOTOR.corresponde(this.o, t.name) && deAutor(t.artists, [t.name, t.album.name])) this.agregar(t.album, t, n + orden);
+      });
+      (d.albums ? d.albums.items : []).forEach((al, n) => {
+        if (al && MOTOR.corresponde(this.o, al.name) && deAutor(al.artists, [al.name])) this.agregar(al, null, n + orden);
+      });
+    });
+    await this.detallar(); avisar();
+    // Integrales: hay que abrirlas para ver si llevan la obra
+    await lanza(MOTOR.consultasColeccion(this.o, interprete), "album", (d, orden) => {
+      (d.albums ? d.albums.items : []).forEach((al, n) => {
+        if (al && !this.lista.has(al.id) && !this.descartados.has(al.id) && MOTOR.puedeContener(this.o, al.name) && deAutor(al.artists, [al.name])) {
+          this.agregar(al, null, n + orden + 4); this.lista.get(al.id).candidata = true;
+        }
+      });
+    });
+    await this.detallar(); avisar();
+    // Los álbumes de más de 50 pistas llegan incompletos: se piden las que faltan, de dos en dos
+    const cola = [...this.lista.values()].filter((g) => !g.entera && (g.candidata || g.pistas.length)).sort((a, b) => a.orden - b.orden).slice(0, 30);
+    const trabajador = async () => {
+      for (let g; (g = cola.shift()); ) {
+        try { this.completar(g, await pistasDe(g.album.id)); avisar(); } catch (e) { errores.push(e); cola.length = 0; }
+      }
+    };
+    await Promise.all([trabajador(), trabajador()]);
+    if (errores.length && !this.visibles().length) throw errores[0];
+    return !errores.length;
   }
   agregar(al, pista, orden) {
     let g = this.lista.get(al.id);
@@ -265,6 +286,12 @@ class Grabaciones {
     g.orden = Math.min(g.orden, orden);
     if (pista && !g.pistas.some((p) => p.id === pista.id)) g.pistas.push(pista);
   }
+  completar(g, pistas) {
+    const si = MOTOR.pistasDeObra(this.o, pistas, g.album.name);
+    if (si.length) g.pistas = si;
+    if (g.pistas.length) g.entera = true; else { this.lista.delete(g.album.id); this.descartados.add(g.album.id); }
+  }
+  visibles() { return [...this.lista.values()].filter((g) => !g.candidata || g.pistas.length); }
   // Pide los álbumes de 20 en 20 para saber sello, movimientos y duración
   async detallar() {
     const faltan = [...this.lista.values()].filter((g) => !g.detallada);
@@ -276,15 +303,14 @@ class Grabaciones {
       tanda.forEach((g, n) => {
         const al = d.albums[n]; if (!al) return;
         g.detallada = true; g.album = al;
-        const entero = al.tracks.total <= al.tracks.items.length;
+        if (al.tracks.total <= al.tracks.items.length) return this.completar(g, al.tracks.items);
         const si = MOTOR.pistasDeObra(this.o, al.tracks.items, al.name);
-        if (entero) { if (si.length) { g.pistas = si; g.entera = true; } else if (!g.pistas.length) this.lista.delete(al.id); }
-        else if (si.length > g.pistas.length) g.pistas = si;
+        if (si.length > g.pistas.length) g.pistas = si;
       });
     }
   }
   resultado(mios) {
-    const l = [...this.lista.values()];
+    const l = this.visibles();
     const cuentas = l.filter((g) => g.entera && g.pistas.length > 1).map((g) => g.pistas.length).sort((a, b) => a - b);
     const normal = cuentas.length > 2 ? cuentas[cuentas.length >> 1] : 0;
     for (const g of l) {
@@ -335,7 +361,10 @@ async function obra(o, conInterprete) {
     if (enteras.length) partes.push(titulo2("Grabaciones"), lista(enteras.map((g) => filaGrabacion(o, g))));
     if (sueltas.length) partes.push(titulo2("Fragmentos"), lista(sueltas.map((g) => filaGrabacion(o, g))));
     if (cargando) partes.push(el("div", "center", l.length ? "Buscando más grabaciones…" : "Buscando grabaciones en Spotify…"));
-    else if (fallo) partes.push(el("div", "center", fallo));
+    else if (fallo) {
+      const otra = el("button", "mas", "Reintentar"); otra.addEventListener("click", () => carga());
+      partes.push(el("div", "center", fallo), otra);
+    }
     else {
       if (!l.length) partes.push(el("div", "center", estado.filtro ? `No encuentro esta obra con «${estado.filtro}» en Spotify.` : "No encuentro grabaciones de esta obra en Spotify."));
       if (estado.pagina < 9) { const mas = el("button", "mas", "Buscar más grabaciones"); mas.addEventListener("click", () => { estado.pagina++; carga(); }); partes.push(mas); }
@@ -345,7 +374,11 @@ async function obra(o, conInterprete) {
   const carga = async () => {
     cargando = true; fallo = ""; pinta();
     const f = estado.filtro.trim();
-    try { await G.buscar(f, estado.pagina); if (f && !G.hechas.has(MOTOR.consultas(o, "")[0] + "|0")) { pinta(); await G.buscar("", 0); } } catch (e) { fallo = e.message; }
+    try {
+      let bien = await G.buscar(f, estado.pagina, pinta);
+      if (f && !G.lista.size) bien = (await G.buscar("", 0, pinta)) && bien;
+      if (!bien) fallo = "Spotify ha cortado la búsqueda antes de terminar. Puede haber más grabaciones.";
+    } catch (e) { fallo = e.message; }
     if (f !== estado.filtro.trim()) return;
     cargando = false; pinta();
   };
